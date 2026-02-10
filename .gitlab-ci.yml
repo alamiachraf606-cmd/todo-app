@@ -1,0 +1,113 @@
+stages:
+  - build
+  - test
+  - package
+  - deploy
+
+variables:
+  DOCKER_HOST: tcp://docker:2375
+  DOCKER_TLS_CERTDIR: ""
+
+########################################
+# STAGE 1: Build Node.js app
+########################################
+build_app:
+  stage: build
+  image: node:18-alpine
+  cache:
+    key: ${CI_COMMIT_REF_SLUG}
+    paths:
+      - node_modules/
+  script:
+    - echo "Installing dependencies..."
+    - npm install
+    - echo "Checking code syntax..."
+    - node -c app.js || true
+    - node -c tasks.js || true
+    - echo "Build finished!"
+  artifacts:
+    paths:
+      - node_modules/
+    expire_in: 1 hour
+  only:
+    - main
+    - develop
+
+########################################
+# STAGE 2: Run tests
+########################################
+test_app:
+  stage: test
+  image: node:18-alpine
+  cache:
+    key: ${CI_COMMIT_REF_SLUG}
+    paths:
+      - node_modules/
+  script:
+    - echo "Running tests..."
+    - npm test
+  only:
+    - main
+    - develop
+
+########################################
+# STAGE 3: Package Docker image
+########################################
+package_docker:
+  stage: package
+  image: docker:latest
+  services:
+    - docker:dind
+  script:
+    - echo "Building Docker image..."
+    # fallback to 'latest' if CI_COMMIT_SHA is empty
+    - export IMAGE_TAG=${CI_COMMIT_SHA:-latest}
+    - docker build -t my-node-app:$IMAGE_TAG .
+    - docker tag my-node-app:$IMAGE_TAG my-node-app:latest
+    - echo "Docker image built successfully!"
+    - docker images
+  only:
+    - main
+    - develop
+
+########################################
+# STAGE 4: Deploy to Staging
+########################################
+deploy_staging:
+  stage: deploy
+  image: docker:latest
+  services:
+    - docker:dind
+  script:
+    - echo "Deploying to staging..."
+    - docker stop my-node-app-staging || true
+    - docker rm my-node-app-staging || true
+    - docker run -d --name my-node-app-staging -p 3000:3000 my-node-app:latest
+    - echo "Staging deployment complete!"
+  environment:
+    name: staging
+    url: http://staging.todo-app.local:3000
+  only:
+    - main
+    - develop
+
+########################################
+# STAGE 5: Deploy to Production (manual)
+########################################
+deploy_production:
+  stage: deploy
+  image: docker:latest
+  services:
+    - docker:dind
+  script:
+    - echo "Deploying to PRODUCTION..."
+    - docker stop my-node-app-prod || true
+    - docker rm my-node-app-prod || true
+    - docker run -d --name my-node-app-prod -p 8080:3000 my-node-app:latest
+    - echo "Production deployment complete!"
+  environment:
+    name: production
+    url: http://www.todo-app.com
+  when: manual
+  only:
+    - main
